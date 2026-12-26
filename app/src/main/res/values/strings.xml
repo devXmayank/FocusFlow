@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FocusFlow</string>
+    <string name="accessibility_service_label">FocusFlow Study Blocker</string>
+    <string name="accessibility_service_description">Detects and blocks distracting apps, Reels, Shorts, Spotlight, blocked websites, and split-screen bypasses strictly on your device. Zero data ever leaves your tablet.</string>
+    <string name="device_admin_label">FocusFlow Strict Protection</string>
+    <string name="device_admin_description">Prevents uninstalling FocusFlow during an active Strict Mode study session. You can disable this anytime when Strict Mode is off.</string>
+</resources>
