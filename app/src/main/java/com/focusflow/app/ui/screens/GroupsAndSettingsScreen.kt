@@ -23,19 +23,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -59,15 +62,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.focusflow.app.data.AppDataState
-import com.focusflow.app.data.FocusGroup
+import com.focusflow.app.data.AppLanguage
 import com.focusflow.app.data.FocusRepository
 import com.focusflow.app.data.FocusThemeId
-import com.focusflow.app.data.GroupMember
 import com.focusflow.app.service.ScheduleAlarmHelper
 import com.focusflow.app.ui.components.GlassCard
 import com.focusflow.app.ui.components.PermissionStatusRow
@@ -77,12 +81,16 @@ import com.focusflow.app.ui.theme.LocalFocusPalette
 import com.focusflow.app.ui.theme.paletteFor
 import com.focusflow.app.util.PermissionHelper
 import com.focusflow.app.util.UsageStatsHelper
-import java.util.UUID
+import com.focusflow.app.util.stringsFor
 
 @Composable
-fun GroupsAndSettingsScreen(state: AppDataState) {
+fun GroupsAndSettingsScreen(
+    state: AppDataState,
+    onReplayTutorial: () -> Unit
+) {
     val context = LocalContext.current
     val palette = LocalFocusPalette.current
+    val s = stringsFor(state.language)
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -101,9 +109,8 @@ fun GroupsAndSettingsScreen(state: AppDataState) {
     val hasBattery = remember(refreshTick) { PermissionHelper.isIgnoringBatteryOptimizations(context) }
     val hasNotif = remember(refreshTick) { PermissionHelper.hasNotificationPermission(context) }
 
-    var showCreateGroup by remember { mutableStateOf(false) }
-    var showAddFriend by remember { mutableStateOf<FocusGroup?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
 
     val permissionsCard: @Composable () -> Unit = {
         GlassCard(contentPadding = 18.dp) {
@@ -112,111 +119,165 @@ fun GroupsAndSettingsScreen(state: AppDataState) {
                 Text("Tablet Permissions Hub", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
             }
             Spacer(Modifier.height(4.dp))
+            Text("All processing stays strictly on your tablet. Zero tracking or ads.", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PermissionStatusRow("Accessibility Service", "Blocks apps, Reels/Shorts, floating YouTube popups & websites", hasAcc) {
+                    PermissionHelper.openAccessibilitySettings(context)
+                }
+                PermissionStatusRow("Usage Access", "Daily app limits & private screen-time stats", hasUsage) {
+                    PermissionHelper.openUsageAccessSettings(context)
+                }
+                PermissionStatusRow("Display Over Other Apps", "Instant Cypher blocking shield overlay", hasOverlay) {
+                    PermissionHelper.openOverlaySettings(context)
+                }
+                PermissionStatusRow("Notifications", "Live focus timer & streak reminders", hasNotif) {
+                    PermissionHelper.openNotificationSettings(context)
+                }
+                PermissionStatusRow("Ignore Battery Optimization", "Prevents Android from killing background blocking", hasBattery) {
+                    PermissionHelper.openBatteryOptimizationSettings(context)
+                }
+                PermissionStatusRow("Strict Uninstall Prevention", "Prevents uninstalling during Strict Mode", hasAdmin, optionalLabel = "(Optional)") {
+                    if (hasAdmin && !FocusRepository.isStrictLocked(state)) {
+                        PermissionHelper.disableDeviceAdmin(context)
+                        refreshTick++
+                    } else if (!hasAdmin) {
+                        PermissionHelper.openDeviceAdminPrompt(context)
+                    } else {
+                        Toast.makeText(context, "Finish your Strict Mode session first", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    val trustGuideCard: @Composable () -> Unit = {
+        GlassCard(contentPadding = 18.dp, borderColor = palette.accent.copy(alpha = 0.35f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = palette.accent)
+                Text("Trust, Play Protect & Restricted Settings Guide", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
-                "All processing stays strictly on your tablet. Zero cloud tracking or ads.",
+                "• Play Protect warning? FocusFlow is open-source and sideloaded, so Google Play Protect (especially in India) flags Accessibility apps. Tap 'More details → Install anyway', or briefly pause Play Protect scan while installing, then turn it right back ON.\n" +
+                    "• Accessibility grayed out? Go to Settings → Apps → FocusFlow → ⋮ (top right) → Allow restricted settings.\n" +
+                    "• 100% private: Zero analytics, zero ads, zero external servers.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textSecondary
             )
             Spacer(Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PermissionStatusRow(
-                    title = "Accessibility Service",
-                    description = "Required for app blocking, Reels/Shorts/Spotlight, YouTube Study Mode, websites & split-screen guard",
-                    granted = hasAcc,
-                    onAction = { PermissionHelper.openAccessibilitySettings(context) }
-                )
-                PermissionStatusRow(
-                    title = "Usage Access",
-                    description = "Required for screen-time analytics & daily per-app limits",
-                    granted = hasUsage,
-                    onAction = { PermissionHelper.openUsageAccessSettings(context) }
-                )
-                PermissionStatusRow(
-                    title = "Display Over Other Apps",
-                    description = "Ensures instant blocking shield overlay on top of distracting apps",
-                    granted = hasOverlay,
-                    onAction = { PermissionHelper.openOverlaySettings(context) }
-                )
-                PermissionStatusRow(
-                    title = "Notifications",
-                    description = "Live focus timer bar, Pomodoro breaks & streak reminders",
-                    granted = hasNotif,
-                    onAction = { PermissionHelper.openNotificationSettings(context) }
-                )
-                PermissionStatusRow(
-                    title = "Ignore Battery Optimization",
-                    description = "Keeps blocking reliable in background on Android tablets",
-                    granted = hasBattery,
-                    onAction = { PermissionHelper.openBatteryOptimizationSettings(context) }
-                )
-                PermissionStatusRow(
-                    title = "Strict Uninstall Prevention",
-                    description = "Optional Device Admin lock to stop uninstalling during Strict Mode",
-                    granted = hasAdmin,
-                    optionalLabel = "(Optional)",
-                    onAction = {
-                        if (hasAdmin && !FocusRepository.isStrictLocked(state)) {
-                            PermissionHelper.disableDeviceAdmin(context)
-                            refreshTick++
-                        } else if (!hasAdmin) {
-                            PermissionHelper.openDeviceAdminPrompt(context)
-                        } else {
-                            Toast.makeText(context, "Finish your Strict Mode session first", Toast.LENGTH_SHORT).show()
-                        }
+            OutlinedButton(onClick = onReplayTutorial, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(s.replayTutorial)
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    FocusRepository.emergencyUnlockAll()
+                    com.focusflow.app.service.FocusAudioEngine.stop()
+                    runCatching { com.focusflow.app.service.FocusTimerService.stop(context) }
+                    Toast.makeText(context, "Emergency backup reset done — all locks cleared!", Toast.LENGTH_LONG).show()
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, palette.danger.copy(alpha = 0.55f))
+            ) {
+                Text("Emergency Reset: Clear All Locks", color = palette.danger, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+
+    val languageAndPrivacyCard: @Composable () -> Unit = {
+        GlassCard(contentPadding = 18.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Language, contentDescription = null, tint = palette.accentSecondary)
+                Text(s.languageTitle, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppLanguage.entries.forEach { lang ->
+                    FilterChip(
+                        selected = state.language == lang,
+                        onClick = { FocusRepository.update { it.copy(language = lang) } },
+                        label = { Text(lang.nativeLabel) },
+                        modifier = Modifier.weight(1f),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = palette.accentSecondary.copy(alpha = 0.22f),
+                            selectedLabelColor = palette.accentSecondary
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Lock, contentDescription = null, tint = palette.warning)
+                Text("Owner-Only App Statistics", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (state.ownerStatsPinHash.isNotBlank()) "PIN Lock active — private stats require your 4-digit PIN."
+                else "Set a 4-digit PIN so only you can view app usage stats & block history.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Hide Insights tab completely", style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
+                Switch(
+                    checked = state.hideOwnerStatsTab,
+                    onCheckedChange = { hidden ->
+                        FocusRepository.update { it.copy(hideOwnerStatsTab = hidden) }
+                        if (hidden) Toast.makeText(context, "Long-press Cypher's icon to reveal/open later", Toast.LENGTH_LONG).show()
                     }
                 )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { showPinDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = if (palette.isDark) Color(0xFF041311) else Color.White
+                    )
+                ) {
+                    Text(if (state.ownerStatsPinHash.isNotBlank()) "Change PIN" else "Set Owner PIN", fontWeight = FontWeight.Bold)
+                }
+                if (state.ownerStatsPinHash.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            FocusRepository.update { it.copy(ownerStatsPinHash = "") }
+                            Toast.makeText(context, "Owner PIN removed", Toast.LENGTH_SHORT).show()
+                        },
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("Remove") }
+                }
             }
         }
     }
 
     val themesCard: @Composable () -> Unit = {
+        val darkThemes = FocusThemeId.entries.filter { it.isDark }
+        val lightThemes = FocusThemeId.entries.filter { !it.isDark }
         GlassCard(contentPadding = 18.dp) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Palette, contentDescription = null, tint = palette.accentSecondary)
-                Text("Themes (All 7 Free & Unlocked)", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                Text(s.themeTitle, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
             }
             Spacer(Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FocusThemeId.entries.chunked(2).forEach { pair ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pair.forEach { tid ->
-                            val p = paletteFor(tid)
-                            val selected = state.themeId == tid
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { FocusRepository.update { it.copy(themeId = tid) } },
-                                shape = RoundedCornerShape(14.dp),
-                                color = p.surfaceElevated,
-                                border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.surfaceBorder)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(p.accent),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (selected) {
-                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(tid.displayName, style = MaterialTheme.typography.titleMedium, color = p.textPrimary)
-                                        Text(tid.description, style = MaterialTheme.typography.labelMedium, color = p.textSecondary, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
+            Text(s.darkModesLabel, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            ThemeGrid(darkThemes, state.themeId) { FocusRepository.setTheme(it) }
+            Spacer(Modifier.height(12.dp))
+            Text(s.lightModesLabel, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            ThemeGrid(lightThemes, state.themeId) { FocusRepository.setTheme(it) }
         }
     }
 
@@ -228,7 +289,6 @@ fun GroupsAndSettingsScreen(state: AppDataState) {
                 Text("Pomodoro & Study Goals", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
             }
             Spacer(Modifier.height(10.dp))
-
             var nameInput by remember(state.userName) { mutableStateOf(state.userName) }
             OutlinedTextField(
                 value = nameInput,
@@ -241,7 +301,6 @@ fun GroupsAndSettingsScreen(state: AppDataState) {
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
-
             SliderLabelRow("Focus Round", "${pomo.focusMinutes} min", pomo.focusMinutes.toFloat(), 10f..90f) { v ->
                 FocusRepository.update { it.copy(pomodoro = it.pomodoro.copy(focusMinutes = v.toInt())) }
             }
@@ -269,142 +328,32 @@ fun GroupsAndSettingsScreen(state: AppDataState) {
                 )
             }
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = { showBackupDialog = true },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            OutlinedButton(onClick = { showBackupDialog = true }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Text("Backup / Restore Local Data (JSON)")
             }
         }
     }
 
-    val groupsCard: @Composable () -> Unit = {
-        val todayMin = FocusRepository.focusMinutesForDate(state.sessions, FocusRepository.todayKey())
-        val streak = FocusRepository.calculateStreak(state.sessions, state.streakMinMinutes)
-
-        GlassCard(contentPadding = 18.dp) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Group, contentDescription = null, tint = palette.accent)
-                    Text("Focus Groups & Leaderboard", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                }
-                TextButton(onClick = { showCreateGroup = true }) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text("Group")
-                }
-            }
-            Text(
-                "Track accountability locally with study friends — share your progress code anytime, zero accounts required.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textSecondary
-            )
-            Spacer(Modifier.height(10.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                state.groups.forEach { group ->
-                    val sorted = group.members.sortedByDescending { it.focusMinutesWeek }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = palette.surfaceElevated.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, palette.surfaceBorder)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text(group.name, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                                    Text("Code: ${group.inviteCode} · ${group.goalLabel}", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            val shareText = "${state.userName} · FocusFlow · Today ${todayMin}m · Streak ${streak}d · Group ${group.inviteCode}"
-                                            cm.setPrimaryClip(ClipData.newPlainText("FocusFlow Share", shareText))
-                                            Toast.makeText(context, "Progress copied to share!", Toast.LENGTH_SHORT).show()
-                                        },
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Share")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { showAddFriend = group },
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text("+ Friend")
-                                    }
-                                }
-                            }
-                            sorted.forEachIndexed { idx, member ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (idx == 0) {
-                                            Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = palette.warning, modifier = Modifier.size(18.dp))
-                                        } else {
-                                            Text("#${idx + 1}", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
-                                        }
-                                        Text(
-                                            if (member.isYou) "${member.name} (You)" else member.name,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = if (member.isYou) palette.accent else palette.textPrimary,
-                                            fontWeight = if (member.isYou) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    }
-                                    Text(
-                                        "${UsageStatsHelper.formatDuration(member.focusMinutesToday)} today · ${member.streakDays}d",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = palette.textSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
         val isWide = maxWidth >= 820.dp
         if (isWide) {
             Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                SectionHeader(
-                    "Groups & Settings",
-                    "100% Unlocked Personal Edition · Zero subscriptions, ads, or paywalls",
-                    trailing = { StatusPill("All Pro Features Free", palette.accent) }
-                )
+                SectionHeader(s.settingsTitle, s.settingsSub, trailing = { StatusPill("v2.0 Open Source", palette.accent) })
                 Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     Column(
                         modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         permissionsCard()
-                        pomodoroAndGoalsCard()
+                        trustGuideCard()
                     }
                     Column(
                         modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        languageAndPrivacyCard()
                         themesCard()
-                        groupsCard()
+                        pomodoroAndGoalsCard()
                     }
                 }
             }
@@ -413,83 +362,45 @@ fun GroupsAndSettingsScreen(state: AppDataState) {
                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                SectionHeader("Groups & Settings", "100% Unlocked Personal Edition")
-                permissionsCard()
+                SectionHeader(s.settingsTitle, s.settingsSub)
+                languageAndPrivacyCard()
                 themesCard()
+                permissionsCard()
+                trustGuideCard()
                 pomodoroAndGoalsCard()
-                groupsCard()
                 Spacer(Modifier.height(16.dp))
             }
         }
     }
 
-    if (showCreateGroup) {
-        var gName by remember { mutableStateOf("") }
-        var gGoal by remember { mutableStateOf("Exam Prep Challenge") }
+    if (showPinDialog) {
+        var pinInput by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showCreateGroup = false },
-            title = { Text("Create Focus Group") },
+            onDismissRequest = { showPinDialog = false },
+            title = { Text("Set 4-Digit Owner PIN") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = gName, onValueChange = { gName = it }, label = { Text("Group Name") }, singleLine = true)
-                    OutlinedTextField(value = gGoal, onValueChange = { gGoal = it }, label = { Text("Goal") }, singleLine = true)
-                }
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pinInput = it },
+                    label = { Text("4-digit PIN") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth()
+                )
             },
             confirmButton = {
                 Button(
+                    enabled = pinInput.length == 4,
                     onClick = {
-                        if (gName.isNotBlank()) {
-                            val todayMin = FocusRepository.focusMinutesForDate(state.sessions, FocusRepository.todayKey())
-                            val weekMin = FocusRepository.focusMinutesLastNDays(state.sessions, 7)
-                            val streak = FocusRepository.calculateStreak(state.sessions, state.streakMinMinutes)
-                            val newGroup = FocusGroup(
-                                id = UUID.randomUUID().toString().take(8),
-                                name = gName.trim(),
-                                inviteCode = FocusRepository.generateInviteCode(),
-                                goalLabel = gGoal.ifBlank { "Focus Together" },
-                                members = listOf(GroupMember("you", state.userName, todayMin, weekMin, streak, isYou = true))
-                            )
-                            FocusRepository.update { it.copy(groups = it.groups + newGroup) }
-                            showCreateGroup = false
-                        }
+                        FocusRepository.update { it.copy(ownerStatsPinHash = FocusRepository.hashPin(pinInput)) }
+                        Toast.makeText(context, "Owner PIN saved!", Toast.LENGTH_SHORT).show()
+                        showPinDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color(0xFF041311))
-                ) { Text("Create") }
+                ) { Text("Save PIN") }
             },
-            dismissButton = { TextButton(onClick = { showCreateGroup = false }) { Text("Cancel") } }
-        )
-    }
-
-    showAddFriend?.let { grp ->
-        var fName by remember { mutableStateOf("") }
-        var fMins by remember { mutableStateOf("90") }
-        var fStreak by remember { mutableStateOf("5") }
-        AlertDialog(
-            onDismissRequest = { showAddFriend = null },
-            title = { Text("Add Study Friend to ${grp.name}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = fName, onValueChange = { fName = it }, label = { Text("Friend Name") }, singleLine = true)
-                    OutlinedTextField(value = fMins, onValueChange = { fMins = it.filter(Char::isDigit) }, label = { Text("Today's Focus (min)") }, singleLine = true)
-                    OutlinedTextField(value = fStreak, onValueChange = { fStreak = it.filter(Char::isDigit) }, label = { Text("Streak Days") }, singleLine = true)
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (fName.isNotBlank()) {
-                            val m = fMins.toIntOrNull() ?: 0
-                            val s = fStreak.toIntOrNull() ?: 0
-                            val friend = GroupMember(UUID.randomUUID().toString().take(6), fName.trim(), m, m * 5, s, false)
-                            FocusRepository.update { st ->
-                                st.copy(groups = st.groups.map { if (it.id == grp.id) it.copy(members = it.members + friend) else it })
-                            }
-                            showAddFriend = null
-                        }
-                    }
-                ) { Text("Add") }
-            },
-            dismissButton = { TextButton(onClick = { showAddFriend = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showPinDialog = false }) { Text("Cancel") } }
         )
     }
 
@@ -504,17 +415,11 @@ fun GroupsAndSettingsScreen(state: AppDataState) {
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("FocusFlow Backup", FocusRepository.exportJson()))
-                            Toast.makeText(context, "Full backup JSON copied to clipboard", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Backup JSON copied to clipboard", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Copy Backup JSON") }
-                    OutlinedTextField(
-                        value = jsonText,
-                        onValueChange = { jsonText = it },
-                        label = { Text("Paste JSON to restore") },
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    OutlinedTextField(value = jsonText, onValueChange = { jsonText = it }, label = { Text("Paste JSON to restore") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
@@ -530,24 +435,51 @@ fun GroupsAndSettingsScreen(state: AppDataState) {
 }
 
 @Composable
-private fun SliderLabelRow(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
-) {
+private fun ThemeGrid(themes: List<FocusThemeId>, current: FocusThemeId, onSelect: (FocusThemeId) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        themes.chunked(2).forEach { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { tid ->
+                    val p = paletteFor(tid)
+                    val selected = current == tid
+                    Surface(
+                        modifier = Modifier.weight(1f).clickable { onSelect(tid) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = p.surfaceElevated,
+                        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.surfaceBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(26.dp).clip(CircleShape).background(p.accent),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(tid.displayName, style = MaterialTheme.typography.titleMedium, color = p.textPrimary, maxLines = 1)
+                                Text(tid.description, style = MaterialTheme.typography.labelMedium, color = p.textSecondary, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SliderLabelRow(label: String, valueText: String, value: Float, range: ClosedFloatingPointRange<Float>, onValueChange: (Float) -> Unit) {
     val palette = LocalFocusPalette.current
     Column {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
             Text(valueText, style = MaterialTheme.typography.bodyMedium, color = palette.accent, fontWeight = FontWeight.SemiBold)
         }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent)
-        )
+        Slider(value = value, onValueChange = onValueChange, valueRange = range, colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent))
     }
 }

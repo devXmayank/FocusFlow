@@ -43,7 +43,7 @@ class ScheduleReceiver : BroadcastReceiver() {
                     val notif = NotificationCompat.Builder(context, FocusFlowApp.CHANNEL_ALERTS)
                         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                         .setContentTitle("Keep your $streak-day study streak alive!")
-                        .setContentText("Focus just ${st.streakMinMinutes} min before midnight so Nori keeps your flame lit.")
+                        .setContentText("Focus just ${st.streakMinMinutes} min before midnight so Cypher keeps your flame lit.")
                         .setAutoCancel(true)
                         .setContentIntent(pi)
                         .build()

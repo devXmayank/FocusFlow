@@ -1,6 +1,8 @@
 package com.focusflow.app.ui.screens
 
 import android.annotation.SuppressLint
+import android.net.Uri
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -23,11 +25,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,12 +59,122 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.focusflow.app.data.AppDataState
 import com.focusflow.app.data.FocusRepository
 import com.focusflow.app.data.YouTubeChannel
+import com.focusflow.app.ui.components.CypherMascot
 import com.focusflow.app.ui.components.GlassCard
-import com.focusflow.app.ui.components.NoriMascot
 import com.focusflow.app.ui.components.SectionHeader
 import com.focusflow.app.ui.components.StatusPill
 import com.focusflow.app.ui.theme.LocalFocusPalette
 import java.util.UUID
+
+private val ENTERTAINMENT_BLOCK_TERMS = listOf(
+    "prank", "roast", "vlog", "meme", "funny", "comedy", "standup", "stand-up",
+    "official music video", "lyric video", "song", "dj remix", "movie trailer",
+    "full movie", "web series", "netflix", "gaming", "minecraft", "bgmi", "pubg",
+    "free fire", "valorant", "gta", "fortnite", "reaction video", "challenge",
+    "gossip", "drama", "bigg boss", "ipl highlights", "cricket highlights",
+    "football skills", "tiktok", "reels", "shorts", "try not to laugh",
+    "asmr", "unboxing", "celebrity", "episode", "cartoon", "anime edit", "amv"
+)
+
+private val STUDY_ALLOW_TERMS = listOf(
+    "lecture", "class", "chapter", "notes", "revision", "tutorial", "course",
+    "physics", "chemistry", "math", "mathematics", "calculus", "algebra", "geometry",
+    "biology", "history", "geography", "civics", "economics", "english", "grammar",
+    "science", "engineering", "coding", "programming", "python", "java", "kotlin",
+    "algorithm", "jee", "neet", "upsc", "gate", "cat", "cbse", "icse", "ncert",
+    "exam", "prep", "explained", "derivation", "theorem", "solved", "pyq", "oneshot",
+    "one shot", "mit", "stanford", "khan academy", "3blue1brown", "crashcourse"
+)
+
+private const val STUDY_SHIELD_JS = """
+(function() {
+  if (window.__focusFlowShieldInstalled) return;
+  window.__focusFlowShieldInstalled = true;
+
+  const style = document.createElement('style');
+  style.id = 'focusflow-study-css';
+  style.textContent = `
+    /* Hide Shorts shelves & navigation tabs */
+    ytm-pivot-bar-renderer,
+    ytm-reel-shelf-renderer,
+    ytm-shorts-lockup-view-model,
+    ytm-rich-section-renderer,
+    ytm-browse[page-subtype="home"],
+    /* Hide Up Next / Recommended entertainment videos while watching */
+    ytm-item-section-renderer[section-identifier="related-items"],
+    ytm-watch-next-secondary-results-renderer,
+    ytm-comment-section-renderer,
+    ytm-endscreen-renderer,
+    .related-chips-slot-wrapper,
+    .single-column-watch-next-results-modern-panels,
+    .ytp-endscreen-content,
+    .ytp-ce-element,
+    a[href*="/shorts"],
+    a[href="/"],
+    a[href="/feed/explore"],
+    a[href="/feed/trending"],
+    a[href="/feed/subscriptions"],
+    ytm-topbar-menu-button-renderer,
+    .mobile-topbar-header-endpoint {
+      display: none !important;
+      visibility: hidden !important;
+      height: 0 !important;
+      overflow: hidden !important;
+      pointer-events: none !important;
+    }
+  `;
+  (document.head || document.documentElement).appendChild(style);
+
+  const blockedWords = [
+    "prank","roast","vlog","meme","funny","comedy","standup","music video",
+    "song","remix","movie trailer","full movie","web series","netflix",
+    "minecraft","bgmi","pubg","free fire","valorant","gta","fortnite",
+    "reaction","challenge","gossip","bigg boss","ipl highlights","tiktok",
+    "try not to laugh","cartoon","anime edit","amv","drama","reels"
+  ];
+
+  function checkCurrentPage() {
+    const href = location.href.toLowerCase();
+    const path = location.pathname.toLowerCase();
+
+    if (path.startsWith('/shorts') || path === '/feed/trending' || path === '/feed/explore' || path === '/gaming' || path === '/music') {
+      if (window.FocusFlowBridge) window.FocusFlowBridge.onBlocked('Blocked Shorts/Trending feed!');
+      return;
+    }
+    if (path === '/' || path === '') {
+      if (window.FocusFlowBridge) window.FocusFlowBridge.onBlocked('Home feed blocked in Study Mode.');
+      return;
+    }
+
+    // Strict check: block entertainment video titles on /watch
+    if (path.startsWith('/watch')) {
+      const titleEl = document.querySelector('h2.slim-video-information-title, .slim-video-metadata-header h2, h1.title');
+      const title = (titleEl ? titleEl.innerText : document.title).toLowerCase();
+      if (title && blockedWords.some(w => title.includes(w))) {
+        const video = document.querySelector('video');
+        if (video) { try { video.pause(); video.src = ''; } catch(e){} }
+        if (window.FocusFlowBridge) window.FocusFlowBridge.onBlocked('Entertainment video blocked: ' + title.slice(0, 40));
+      }
+    }
+
+    // Hide individual entertainment cards in channel/search lists
+    document.querySelectorAll('ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-media-item').forEach(card => {
+      const txt = (card.innerText || '').toLowerCase();
+      if (blockedWords.some(w => txt.includes(w))) {
+        card.style.display = 'none';
+      }
+    });
+  }
+
+  // Run continuously for YouTube SPA navigation
+  document.addEventListener('yt-navigate-finish', checkCurrentPage);
+  window.addEventListener('popstate', checkCurrentPage);
+  setInterval(checkCurrentPage, 1000);
+  const obs = new MutationObserver(() => checkCurrentPage());
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+  checkCurrentPage();
+})();
+"""
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -69,6 +183,10 @@ fun YouTubeStudyScreen(state: AppDataState) {
     var selectedChannel by remember { mutableStateOf<YouTubeChannel?>(state.youtubeChannels.firstOrNull()) }
     var blockedHint by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var strictStudyFilter by remember { mutableStateOf(true) }
+    var studyQuery by remember { mutableStateOf("") }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var currentUrlToLoad by remember { mutableStateOf<String?>(selectedChannel?.let { normalizeYouTubeUrl(it.handleOrUrl) }) }
 
     val channelListContent: @Composable () -> Unit = {
         GlassCard(contentPadding = 16.dp) {
@@ -79,7 +197,7 @@ fun YouTubeStudyScreen(state: AppDataState) {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.School, contentDescription = null, tint = palette.accent)
-                    Text("Study Channels", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                    Text("Allowlisted Channels", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                 }
                 IconButton(onClick = { showAddDialog = true }) {
                     Icon(Icons.Rounded.Add, contentDescription = "Add Channel", tint = palette.accent)
@@ -90,7 +208,19 @@ fun YouTubeStudyScreen(state: AppDataState) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Always block YouTube home feed", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                Text("Strict study-only filter", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                Switch(
+                    checked = strictStudyFilter,
+                    onCheckedChange = { strictStudyFilter = it },
+                    colors = SwitchDefaults.colors(checkedThumbColor = palette.accent)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Block YT app home feed too", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                 Switch(
                     checked = state.youtubeStudyModeAlwaysOn,
                     onCheckedChange = { v -> FocusRepository.update { it.copy(youtubeStudyModeAlwaysOn = v) } },
@@ -106,6 +236,7 @@ fun YouTubeStudyScreen(state: AppDataState) {
                             .fillMaxWidth()
                             .clickable {
                                 selectedChannel = ch
+                                currentUrlToLoad = normalizeYouTubeUrl(ch.handleOrUrl)
                                 blockedHint = null
                             },
                         shape = RoundedCornerShape(14.dp),
@@ -120,7 +251,7 @@ fun YouTubeStudyScreen(state: AppDataState) {
                                 Icons.Rounded.PlayCircle,
                                 contentDescription = null,
                                 tint = if (isSelected) palette.accent else palette.textSecondary,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -133,7 +264,9 @@ fun YouTubeStudyScreen(state: AppDataState) {
                                         st.copy(youtubeChannels = st.youtubeChannels.filterNot { it.id == ch.id })
                                     }
                                     if (selectedChannel?.id == ch.id) {
-                                        selectedChannel = state.youtubeChannels.firstOrNull { it.id != ch.id }
+                                        val next = state.youtubeChannels.firstOrNull { it.id != ch.id }
+                                        selectedChannel = next
+                                        currentUrlToLoad = next?.let { normalizeYouTubeUrl(it.handleOrUrl) }
                                     }
                                 },
                                 modifier = Modifier.size(30.dp)
@@ -149,44 +282,93 @@ fun YouTubeStudyScreen(state: AppDataState) {
 
     val playerContent: @Composable (Modifier) -> Unit = { mod ->
         GlassCard(modifier = mod, contentPadding = 12.dp) {
+            // Study-Only Search Bar
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        if (webViewRef?.canGoBack() == true) webViewRef?.goBack()
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = palette.textPrimary)
+                }
+                IconButton(
+                    onClick = { webViewRef?.reload() },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = palette.textPrimary)
+                }
+                OutlinedTextField(
+                    value = studyQuery,
+                    onValueChange = { studyQuery = it },
+                    placeholder = { Text("Search study lectures only...") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            val q = studyQuery.trim().lowercase()
+                            if (q.isNotBlank()) {
+                                if (strictStudyFilter && ENTERTAINMENT_BLOCK_TERMS.any { q.contains(it) }) {
+                                    blockedHint = "Cypher blocked entertainment search: '$q'"
+                                    FocusRepository.recordBlockEvent("YouTube Study Mode", "Blocked entertainment search: $q")
+                                } else {
+                                    val safeQuery = if (strictStudyFilter && STUDY_ALLOW_TERMS.none { q.contains(it) }) {
+                                        "$q lecture"
+                                    } else q
+                                    blockedHint = null
+                                    currentUrlToLoad = "https://m.youtube.com/results?search_query=${Uri.encode(safeQuery)}"
+                                }
+                            }
+                        }) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Search", tint = palette.accent)
+                        }
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusPill(text = "Shorts & Feed Blocked", color = palette.accent)
-                    Text(
-                        selectedChannel?.name ?: "Pick a study channel",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = palette.textPrimary
-                    )
-                }
+                StatusPill(
+                    text = if (strictStudyFilter) "Cypher Shield: Recommendations & Entertainment Blocked" else "Shield: Shorts Blocked",
+                    color = palette.accent
+                )
                 if (blockedHint != null) {
-                    Text(blockedHint!!, style = MaterialTheme.typography.labelMedium, color = palette.danger)
+                    Text(blockedHint!!, style = MaterialTheme.typography.labelMedium, color = palette.danger, fontWeight = FontWeight.SemiBold)
                 }
             }
+
             Spacer(Modifier.height(8.dp))
 
-            val activeCh = selectedChannel
-            if (activeCh == null) {
-                Box(modifier = Modifier.fillMaxSize().height(340.dp), contentAlignment = Alignment.Center) {
+            val urlToShow = currentUrlToLoad
+            if (urlToShow == null) {
+                Box(modifier = Modifier.fillMaxSize().height(380.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        NoriMascot(size = 64.dp)
-                        Text("Add a study channel to watch lectures distraction-free.", color = palette.textSecondary)
+                        CypherMascot(size = 64.dp, animate = true)
+                        Text("Add a study channel or search a lecture above.", color = palette.textSecondary)
                     }
                 }
             } else {
                 val allowedHandles = remember(state.youtubeChannels) {
                     state.youtubeChannels.mapNotNull { ch ->
                         val lower = ch.handleOrUrl.lowercase()
-                        if (lower.contains("@")) "@" + lower.substringAfter("@").substringBefore("/")
-                        else if (lower.contains("/channel/")) "/channel/" + lower.substringAfter("/channel/").substringBefore("/")
-                        else null
+                        when {
+                            lower.contains("@") -> "@" + lower.substringAfter("@").substringBefore("/")
+                            lower.contains("/channel/") -> "/channel/" + lower.substringAfter("/channel/").substringBefore("/")
+                            else -> null
+                        }
                     }
                 }
+                val fallbackChannelUrl = selectedChannel?.let { normalizeYouTubeUrl(it.handleOrUrl) }
+                    ?: "https://m.youtube.com/@khanacademy"
 
                 AndroidView(
                     modifier = Modifier
@@ -195,45 +377,70 @@ fun YouTubeStudyScreen(state: AppDataState) {
                         .clip(RoundedCornerShape(16.dp)),
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            webViewRef = this
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.mediaPlaybackRequiresUserGesture = false
+
+                            addJavascriptInterface(object {
+                                @JavascriptInterface
+                                fun onBlocked(reason: String) {
+                                    post {
+                                        blockedHint = reason
+                                        FocusRepository.recordBlockEvent("YouTube Study Mode", reason)
+                                        loadUrl(fallbackChannelUrl)
+                                    }
+                                }
+                            }, "FocusFlowBridge")
+
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView?,
                                     request: WebResourceRequest?
                                 ): Boolean {
                                     val url = request?.url?.toString()?.lowercase() ?: return false
-                                    // Always block Shorts
-                                    if (url.contains("/shorts")) {
-                                        blockedHint = "Blocked YouTube Shorts!"
-                                        FocusRepository.recordBlockEvent("YouTube Study Mode", "Blocked Shorts inside Study Player")
+                                    if (url.contains("/shorts") || url.contains("/feed/trending") || url.contains("/feed/explore") || url.contains("/gaming")) {
+                                        blockedHint = "Cypher blocked Shorts / Trending!"
+                                        FocusRepository.recordBlockEvent("YouTube Study Mode", "Blocked $url")
                                         return true
                                     }
-                                    // Allow watch pages & allowlisted channel pages
-                                    if (url.contains("/watch") || url.contains("/playlist") || url.contains("googlevideo.com")) {
-                                        blockedHint = null
-                                        return false
-                                    }
                                     if (url.contains("youtube.com")) {
-                                        val isHome = url.endsWith("youtube.com/") || url.endsWith("youtube.com") || url.contains("/feed/")
-                                        val isAllowedChannel = allowedHandles.any { url.contains(it) }
-                                        if (isHome && !isAllowedChannel) {
+                                        val isHome = url.endsWith("youtube.com/") || url.endsWith("youtube.com") || url.contains("/feed/subscriptions")
+                                        if (isHome) {
                                             blockedHint = "Home feed blocked in Study Mode"
                                             return true
                                         }
+                                        // Allow watch pages (JS shield filters titles & hides Up Next) + search + allowlisted channels
+                                        val isAllowedChannel = allowedHandles.any { url.contains(it) }
+                                        val isWatchOrSearch = url.contains("/watch") || url.contains("/playlist") || url.contains("/results?")
+                                        if (strictStudyFilter && !isAllowedChannel && !isWatchOrSearch) {
+                                            blockedHint = "Only allowlisted channels permitted"
+                                            return true
+                                        }
                                     }
+                                    blockedHint = null
                                     return false
                                 }
+
+                                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                    super.onPageCommitVisible(view, url)
+                                    if (strictStudyFilter) view?.evaluateJavascript(STUDY_SHIELD_JS, null)
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    if (strictStudyFilter) view?.evaluateJavascript(STUDY_SHIELD_JS, null)
+                                }
                             }
-                            loadUrl(normalizeYouTubeUrl(activeCh.handleOrUrl))
+                            tag = urlToShow
+                            loadUrl(urlToShow)
                         }
                     },
                     update = { webView ->
-                        val target = normalizeYouTubeUrl(activeCh.handleOrUrl)
-                        if (webView.tag != target) {
-                            webView.tag = target
-                            webView.loadUrl(target)
+                        webViewRef = webView
+                        if (webView.tag != urlToShow) {
+                            webView.tag = urlToShow
+                            webView.loadUrl(urlToShow)
                         }
                     }
                 )
@@ -251,7 +458,7 @@ fun YouTubeStudyScreen(state: AppDataState) {
             Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionHeader(
                     title = "YouTube Study Mode",
-                    subtitle = "Learn from allowlisted channels — Shorts, homepage & recommendations stay blocked"
+                    subtitle = "Strict lecture-only player — hides Up Next, Home feed, Shorts, comments & entertainment"
                 )
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -259,13 +466,13 @@ fun YouTubeStudyScreen(state: AppDataState) {
                 ) {
                     Column(
                         modifier = Modifier
-                            .weight(0.36f)
+                            .weight(0.34f)
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState())
                     ) {
                         channelListContent()
                     }
-                    playerContent(Modifier.weight(0.64f).fillMaxHeight())
+                    playerContent(Modifier.weight(0.66f).fillMaxHeight())
                 }
             }
         } else {
@@ -277,7 +484,7 @@ fun YouTubeStudyScreen(state: AppDataState) {
             ) {
                 SectionHeader(
                     title = "YouTube Study Mode",
-                    subtitle = "Allowlisted study channels only — Shorts blocked"
+                    subtitle = "Strict lecture-only player — entertainment blocked"
                 )
                 channelListContent()
                 playerContent(Modifier.fillMaxWidth())
@@ -298,6 +505,7 @@ fun YouTubeStudyScreen(state: AppDataState) {
                 )
                 FocusRepository.update { it.copy(youtubeChannels = it.youtubeChannels + ch) }
                 selectedChannel = ch
+                currentUrlToLoad = ch.handleOrUrl
                 showAddDialog = false
             }
         )

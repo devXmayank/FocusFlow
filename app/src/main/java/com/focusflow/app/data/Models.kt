@@ -3,6 +3,13 @@ package com.focusflow.app.data
 import kotlinx.serialization.Serializable
 
 @Serializable
+enum class AppLanguage(val displayName: String, val nativeLabel: String) {
+    ENGLISH("English", "English"),
+    HINDI("Hindi", "हिन्दी"),
+    HINGLISH("Hinglish", "Hinglish")
+}
+
+@Serializable
 enum class TimerMode {
     FOCUS,
     POMODORO,
@@ -35,12 +42,14 @@ enum class FocusThemeId(
     val description: String,
     val isDark: Boolean
 ) {
-    MIDNIGHT_AURORA("Midnight Aurora", "Deep night sky with calm emerald & cyan glow", true),
+    MIDNIGHT_AURORA("Midnight Aurora", "Deep navy with emerald & cyan glow", true),
+    DARK_CHARCOAL("Charcoal Dark", "Clean slate dark mode for everyday focus", true),
+    AMOLED_OBSIDIAN("AMOLED Black", "Pure battery-saving black & emerald", true),
     FOREST_RAIN("Forest Rain", "Quiet pine canopy with soft sage light", true),
     LOFI_SUNSET("Lo-fi Sunset", "Warm dusk violet with amber lamp glow", true),
     COSMIC_SPACE("Cosmic Space", "Deep indigo nebula for late-night study", true),
     OCEAN_DEEP("Ocean Deep", "Abyssal teal with crisp aqua focus light", true),
-    AMOLED_OBSIDIAN("AMOLED Obsidian", "Pure battery-saving black & gold accents", true),
+    CLOUD_LIGHT("Cloud Light", "Crisp bright daylight study workspace", false),
     PAPER_MINIMAL("Paper Minimal", "Warm light study parchment & slate ink", false)
 }
 
@@ -167,7 +176,9 @@ data class GroupMember(
     val focusMinutesToday: Int,
     val focusMinutesWeek: Int,
     val streakDays: Int,
-    val isYou: Boolean = false
+    val isYou: Boolean = false,
+    val goalTag: String = "Study",
+    val updatedAtMillis: Long = 0L
 )
 
 @Serializable
@@ -214,7 +225,9 @@ data class AppDataState(
     val streakMinMinutes: Int = 1,
     val streakReminderHour: Int = 20,
     val streakReminderEnabled: Boolean = true,
-    val themeId: FocusThemeId = FocusThemeId.MIDNIGHT_AURORA,
+    val themeId: FocusThemeId = FocusThemeId.DARK_CHARCOAL,
+    val lastDarkThemeId: FocusThemeId = FocusThemeId.DARK_CHARCOAL,
+    val lastLightThemeId: FocusThemeId = FocusThemeId.CLOUD_LIGHT,
     val soundTrackId: SoundTrackId = SoundTrackId.NONE,
     val soundVolume: Float = 0.45f,
     val pomodoro: PomodoroSettings = PomodoroSettings(),
@@ -231,6 +244,10 @@ data class AppDataState(
     val recentBlocks: List<BlockEvent> = emptyList(),
     val strictLimitsUntilMillis: Long = 0L,
     val onboardingDismissed: Boolean = false,
+    val tutorialCompleted: Boolean = false,
+    val ownerStatsPinHash: String = "",
+    val hideOwnerStatsTab: Boolean = false,
+    val language: AppLanguage = AppLanguage.ENGLISH,
     val blockedCountToday: Int = 0,
     val lastResetDateKey: String = ""
 )
@@ -288,11 +305,11 @@ fun defaultSchedules(): List<StudySchedule> = listOf(
 fun defaultGroups(): List<FocusGroup> = listOf(
     FocusGroup(
         id = "grp_solo",
-        name = "Personal Study Squad",
-        inviteCode = "FOCUS-2026",
-        goalLabel = "Daily Focus Challenge",
+        name = "FocusFlow Study Board",
+        inviteCode = "CYPHER-26",
+        goalLabel = "Daily & Weekly Focus Leaderboard",
         members = listOf(
-            GroupMember("you", "You", 0, 0, 0, isYou = true)
+            GroupMember("you", "You", 0, 0, 0, isYou = true, goalTag = "Focused Study")
         )
     )
 )

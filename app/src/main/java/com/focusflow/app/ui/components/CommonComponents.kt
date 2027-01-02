@@ -25,8 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -59,7 +63,7 @@ fun AmbientBackground(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
+            animation = tween(durationMillis = 14000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "drift"
@@ -76,20 +80,20 @@ fun AmbientBackground(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(palette.glowPrimary, Color.Transparent),
-                    center = Offset(size.width * (0.18f + 0.12f * factor), size.height * (0.15f + 0.08f * factor)),
-                    radius = size.maxDimension * 0.55f
+                    center = Offset(size.width * (0.18f + 0.10f * factor), size.height * (0.14f + 0.08f * factor)),
+                    radius = size.maxDimension * 0.50f
                 ),
-                radius = size.maxDimension * 0.55f,
-                center = Offset(size.width * (0.18f + 0.12f * factor), size.height * (0.15f + 0.08f * factor))
+                radius = size.maxDimension * 0.50f,
+                center = Offset(size.width * (0.18f + 0.10f * factor), size.height * (0.14f + 0.08f * factor))
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(palette.glowSecondary, Color.Transparent),
-                    center = Offset(size.width * (0.85f - 0.1f * factor), size.height * (0.82f - 0.08f * factor)),
-                    radius = size.maxDimension * 0.5f
+                    center = Offset(size.width * (0.85f - 0.08f * factor), size.height * (0.82f - 0.06f * factor)),
+                    radius = size.maxDimension * 0.45f
                 ),
-                radius = size.maxDimension * 0.5f,
-                center = Offset(size.width * (0.85f - 0.1f * factor), size.height * (0.82f - 0.08f * factor))
+                radius = size.maxDimension * 0.45f,
+                center = Offset(size.width * (0.85f - 0.08f * factor), size.height * (0.82f - 0.06f * factor))
             )
         }
         content()
@@ -99,7 +103,7 @@ fun AmbientBackground(
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 22.dp,
+    cornerRadius: Dp = 20.dp,
     contentPadding: Dp = 18.dp,
     borderColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -134,7 +138,7 @@ fun SectionHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineLarge,
                 color = palette.textPrimary
             )
             if (!subtitle.isNullOrBlank()) {
@@ -160,8 +164,8 @@ fun StatusPill(
 ) {
     Surface(
         shape = RoundedCornerShape(99.dp),
-        color = color.copy(alpha = if (isActive) 0.18f else 0.08f),
-        border = BorderStroke(1.dp, color.copy(alpha = if (isActive) 0.5f else 0.25f))
+        color = color.copy(alpha = if (isActive) 0.16f else 0.08f),
+        border = BorderStroke(1.dp, color.copy(alpha = if (isActive) 0.45f else 0.25f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -170,7 +174,7 @@ fun StatusPill(
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
                     .background(color)
             )
@@ -181,6 +185,48 @@ fun StatusPill(
                 fontWeight = FontWeight.SemiBold
             )
         }
+    }
+}
+
+@Composable
+fun DarkModeToggleButton(onToggle: () -> Unit) {
+    val palette = LocalFocusPalette.current
+    Surface(
+        shape = CircleShape,
+        color = palette.surfaceElevated,
+        border = BorderStroke(1.dp, palette.surfaceBorder)
+    ) {
+        IconButton(onClick = onToggle, modifier = Modifier.size(38.dp)) {
+            Icon(
+                imageVector = if (palette.isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                contentDescription = if (palette.isDark) "Switch to Light Mode" else "Switch to Dark Mode",
+                tint = palette.accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun SpeechBubble(
+    text: String,
+    accentColor: Color? = null,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalFocusPalette.current
+    val strokeColor = accentColor ?: palette.accent
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = palette.surfaceElevated,
+        border = BorderStroke(1.dp, strokeColor.copy(alpha = 0.4f))
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            style = MaterialTheme.typography.bodyLarge,
+            color = palette.textPrimary
+        )
     }
 }
 
@@ -196,7 +242,7 @@ fun PermissionStatusRow(
     Surface(
         onClick = onAction,
         shape = RoundedCornerShape(16.dp),
-        color = palette.surfaceElevated.copy(alpha = 0.8f),
+        color = palette.surfaceElevated.copy(alpha = 0.78f),
         border = BorderStroke(
             1.dp,
             if (granted) palette.accent.copy(alpha = 0.45f) else palette.warning.copy(alpha = 0.35f)
@@ -212,7 +258,7 @@ fun PermissionStatusRow(
                 imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
                 contentDescription = null,
                 tint = if (granted) palette.accent else palette.warning,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(24.dp)
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -254,77 +300,101 @@ fun PermissionStatusRow(
 }
 
 /**
- * Nori — FocusFlow's friendly geometric study companion mascot.
+ * Cypher — FocusFlow's sleek shield-bot study companion, matching the redesigned app logo.
  */
 @Composable
-fun NoriMascot(
+fun CypherMascot(
     modifier: Modifier = Modifier,
     size: Dp = 64.dp,
-    moodStrict: Boolean = false
+    moodStrict: Boolean = false,
+    animate: Boolean = false
 ) {
     val palette = LocalFocusPalette.current
+    val pulse = if (animate) {
+        val t = rememberInfiniteTransition(label = "cypherPulse")
+        val v by t.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2200, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "bob"
+        )
+        v
+    } else 0.5f
+
+    val bobOffset = (pulse - 0.5f) * (if (animate) 0.05f else 0f)
+
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
+        val dy = h * bobOffset
 
-        // Soft halo
+        // Ambient halo
         drawCircle(
-            color = (if (moodStrict) palette.accentSecondary else palette.accent).copy(alpha = 0.16f),
+            color = (if (moodStrict) palette.accentSecondary else palette.accent).copy(alpha = 0.15f),
             radius = w * 0.48f,
-            center = Offset(w * 0.5f, h * 0.52f)
+            center = Offset(w * 0.5f, h * 0.5f)
         )
 
-        // Sprout leaf on top
-        val leafPath = Path().apply {
-            moveTo(w * 0.5f, h * 0.24f)
-            quadraticBezierTo(w * 0.34f, h * 0.05f, w * 0.5f, h * 0.06f)
-            quadraticBezierTo(w * 0.66f, h * 0.05f, w * 0.5f, h * 0.24f)
+        // Shield body matching the launcher icon
+        val shieldPath = Path().apply {
+            moveTo(w * 0.5f, h * 0.13f + dy)
+            cubicTo(w * 0.67f, h * 0.13f + dy, w * 0.80f, h * 0.19f + dy, w * 0.84f, h * 0.25f + dy)
+            cubicTo(w * 0.84f, h * 0.46f + dy, w * 0.84f, h * 0.60f + dy, w * 0.74f, h * 0.74f + dy)
+            cubicTo(w * 0.65f, h * 0.86f + dy, w * 0.5f, h * 0.91f + dy, w * 0.5f, h * 0.91f + dy)
+            cubicTo(w * 0.5f, h * 0.91f + dy, w * 0.35f, h * 0.86f + dy, w * 0.26f, h * 0.74f + dy)
+            cubicTo(w * 0.16f, h * 0.60f + dy, w * 0.16f, h * 0.46f + dy, w * 0.16f, h * 0.25f + dy)
+            cubicTo(w * 0.20f, h * 0.19f + dy, w * 0.33f, h * 0.13f + dy, w * 0.5f, h * 0.13f + dy)
             close()
         }
-        drawPath(leafPath, color = palette.accent)
 
-        // Rounded owl/bot body
-        drawRoundRect(
-            color = palette.surfaceElevated,
-            topLeft = Offset(w * 0.18f, h * 0.23f),
-            size = Size(w * 0.64f, h * 0.60f),
-            cornerRadius = CornerRadius(w * 0.26f, w * 0.26f)
-        )
-        drawRoundRect(
-            color = if (moodStrict) palette.accentSecondary else palette.accent,
-            topLeft = Offset(w * 0.18f, h * 0.23f),
-            size = Size(w * 0.64f, h * 0.60f),
-            cornerRadius = CornerRadius(w * 0.26f, w * 0.26f),
-            style = Stroke(width = w * 0.04f)
+        drawPath(shieldPath, color = if (palette.isDark) Color(0xFF0B1628) else Color(0xFF10243A))
+        drawPath(
+            shieldPath,
+            brush = Brush.linearGradient(
+                colors = if (moodStrict) listOf(palette.accentSecondary, palette.accent)
+                else listOf(palette.accent, palette.accentSecondary)
+            ),
+            style = Stroke(width = w * 0.052f, join = StrokeJoin.Round)
         )
 
-        // Eyes
-        val eyeY = h * 0.48f
-        drawCircle(color = palette.textPrimary, radius = w * 0.06f, center = Offset(w * 0.38f, eyeY))
-        drawCircle(color = palette.textPrimary, radius = w * 0.06f, center = Offset(w * 0.62f, eyeY))
-        drawCircle(color = palette.accent, radius = w * 0.025f, center = Offset(w * 0.39f, eyeY - h * 0.01f))
-        drawCircle(color = palette.accent, radius = w * 0.025f, center = Offset(w * 0.63f, eyeY - h * 0.01f))
-
-        // Focus headband / visor when Strict Mode is active
-        if (moodStrict) {
-            drawLine(
-                color = palette.accentSecondary,
-                start = Offset(w * 0.21f, h * 0.36f),
-                end = Offset(w * 0.79f, h * 0.36f),
-                strokeWidth = w * 0.055f,
-                cap = StrokeCap.Round
-            )
+        // Top crest spark
+        val crest = Path().apply {
+            moveTo(w * 0.5f, h * 0.21f + dy)
+            lineTo(w * 0.55f, h * 0.28f + dy)
+            lineTo(w * 0.5f, h * 0.26f + dy)
+            lineTo(w * 0.45f, h * 0.28f + dy)
+            close()
         }
+        drawPath(crest, color = palette.accent)
 
-        // Smile
-        drawArc(
+        // Sleek visor band
+        drawRoundRect(
+            color = Color(0xFF050D18),
+            topLeft = Offset(w * 0.25f, h * 0.37f + dy),
+            size = Size(w * 0.50f, h * 0.22f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
+        )
+
+        // Glowing eyes
+        val eyeY = h * 0.48f + dy
+        val eyeR = w * (if (moodStrict) 0.052f else 0.06f)
+        drawCircle(color = palette.accent, radius = eyeR, center = Offset(w * 0.39f, eyeY))
+        drawCircle(color = palette.accentSecondary, radius = eyeR, center = Offset(w * 0.61f, eyeY))
+        drawCircle(color = Color.White, radius = eyeR * 0.38f, center = Offset(w * 0.405f, eyeY - h * 0.015f))
+        drawCircle(color = Color.White, radius = eyeR * 0.38f, center = Offset(w * 0.625f, eyeY - h * 0.015f))
+
+        // Smile using quadraticTo (non-deprecated API)
+        val smile = Path().apply {
+            moveTo(w * 0.41f, h * 0.69f + dy)
+            quadraticTo(w * 0.50f, h * 0.76f + dy, w * 0.59f, h * 0.69f + dy)
+        }
+        drawPath(
+            smile,
             color = palette.accent,
-            startAngle = 15f,
-            sweepAngle = 150f,
-            useCenter = false,
-            topLeft = Offset(w * 0.41f, h * 0.56f),
-            size = Size(w * 0.18f, h * 0.10f),
-            style = Stroke(width = w * 0.035f, cap = StrokeCap.Round)
+            style = Stroke(width = w * 0.04f, cap = StrokeCap.Round)
         )
     }
 }
@@ -346,17 +416,15 @@ fun CircularProgressTimer(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = 16.dp.toPx()
+            val stroke = 14.dp.toPx()
             val inset = stroke / 2f + 6.dp.toPx()
             val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
-            // Soft outer halo ring
             drawCircle(
-                color = ringColor.copy(alpha = 0.08f),
+                color = ringColor.copy(alpha = 0.06f),
                 radius = size.minDimension / 2f - 4.dp.toPx()
             )
-            // Track
             drawArc(
-                color = palette.surfaceBorder.copy(alpha = 0.45f),
+                color = palette.surfaceBorder.copy(alpha = 0.55f),
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -364,7 +432,6 @@ fun CircularProgressTimer(
                 size = arcSize,
                 style = Stroke(width = stroke, cap = StrokeCap.Round)
             )
-            // Progress arc
             drawArc(
                 brush = Brush.sweepGradient(
                     colors = listOf(ringColor, palette.accentSecondary, ringColor)

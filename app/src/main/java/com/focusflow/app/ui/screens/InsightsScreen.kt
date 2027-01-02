@@ -13,19 +13,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,16 +46,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.focusflow.app.data.AppCategory
 import com.focusflow.app.data.AppDataState
 import com.focusflow.app.data.FocusRepository
+import com.focusflow.app.ui.components.CypherMascot
 import com.focusflow.app.ui.components.GlassCard
 import com.focusflow.app.ui.components.SectionHeader
 import com.focusflow.app.ui.theme.LocalFocusPalette
 import com.focusflow.app.util.AppUsageEntry
 import com.focusflow.app.util.PermissionHelper
 import com.focusflow.app.util.UsageStatsHelper
+import com.focusflow.app.util.stringsFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -59,6 +70,73 @@ import java.time.format.DateTimeFormatter
 fun InsightsScreen(state: AppDataState) {
     val context = LocalContext.current
     val palette = LocalFocusPalette.current
+    val s = stringsFor(state.language)
+
+    val pinRequired = state.ownerStatsPinHash.isNotBlank()
+    var unlocked by remember(state.ownerStatsPinHash) { mutableStateOf(!pinRequired) }
+    var pinInput by remember { mutableStateOf("") }
+    var pinError by remember { mutableStateOf(false) }
+
+    if (pinRequired && !unlocked) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            GlassCard(
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                contentPadding = 28.dp,
+                borderColor = palette.accent.copy(alpha = 0.45f)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CypherMascot(size = 70.dp, moodStrict = true)
+                    Text(s.ownerStatsLockTitle, style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary, textAlign = TextAlign.Center)
+                    Text(s.ownerStatsLockedDesc, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary, textAlign = TextAlign.Center)
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = {
+                            if (it.length <= 4 && it.all(Char::isDigit)) {
+                                pinInput = it
+                                pinError = false
+                            }
+                        },
+                        label = { Text(s.enterPinLabel) },
+                        isError = pinError,
+                        supportingText = if (pinError) { { Text(s.wrongPinMsg) } } else null,
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            if (FocusRepository.verifyOwnerPin(pinInput, state)) {
+                                unlocked = true
+                                pinInput = ""
+                                pinError = false
+                            } else {
+                                pinError = true
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = if (palette.isDark) Color(0xFF041311) else Color.White
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(s.unlockBtn, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val hasUsage = remember { PermissionHelper.hasUsageStats(context) }
     var todayApps by remember { mutableStateOf<List<AppUsageEntry>>(emptyList()) }
 
@@ -106,9 +184,7 @@ fun InsightsScreen(state: AppDataState) {
             }
             Spacer(Modifier.height(14.dp))
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(150.dp),
+                modifier = Modifier.fillMaxWidth().height(150.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -162,10 +238,7 @@ fun InsightsScreen(state: AppDataState) {
                             Spacer(Modifier.height(4.dp))
                             LinearProgressIndicator(
                                 progress = { (mins.toFloat() / total).coerceIn(0f, 1f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(99.dp)),
+                                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp)),
                                 color = Color(colorHex),
                                 trackColor = palette.surfaceElevated
                             )
@@ -205,9 +278,7 @@ fun InsightsScreen(state: AppDataState) {
                                     .background(if (mins > 0) palette.accent.copy(alpha = alpha) else palette.surfaceElevated),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (mins > 0) {
-                                    Text("${mins}m", style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
-                                }
+                                if (mins > 0) Text("${mins}m", style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
                             }
                         }
                     }
@@ -220,7 +291,7 @@ fun InsightsScreen(state: AppDataState) {
         GlassCard(contentPadding = 18.dp) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = palette.accentSecondary)
-                Text("Tablet Screen Time (Today)", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                Text("Private Tablet Screen Time (Today)", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
             }
             Spacer(Modifier.height(8.dp))
             if (!hasUsage) {
@@ -233,21 +304,13 @@ fun InsightsScreen(state: AppDataState) {
                 Text("No app usage recorded yet today.", color = palette.textSecondary)
             } else {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.accent.copy(alpha = 0.14f)
-                    ) {
+                    Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), color = palette.accent.copy(alpha = 0.14f)) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text("Productive", style = MaterialTheme.typography.labelMedium, color = palette.accent)
                             Text(UsageStatsHelper.formatDuration(productiveMin), style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                         }
                     }
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.danger.copy(alpha = 0.14f)
-                    ) {
+                    Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), color = palette.danger.copy(alpha = 0.14f)) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text("Distracting", style = MaterialTheme.typography.labelMedium, color = palette.danger)
                             Text(UsageStatsHelper.formatDuration(distractingMin), style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
@@ -281,7 +344,7 @@ fun InsightsScreen(state: AppDataState) {
             }
             Spacer(Modifier.height(8.dp))
             if (state.recentBlocks.isEmpty()) {
-                Text("Nothing blocked yet — distractions stopped by FocusFlow appear here.", color = palette.textSecondary)
+                Text("Nothing blocked yet — distractions stopped by Cypher appear here.", color = palette.textSecondary)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     state.recentBlocks.take(8).forEach { ev ->
@@ -301,15 +364,21 @@ fun InsightsScreen(state: AppDataState) {
         }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
-    ) {
+    val headerTrailing: (@Composable () -> Unit)? = if (pinRequired) {
+        {
+            OutlinedButton(onClick = { unlocked = false }, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.Lock, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text(s.lockNowBtn)
+            }
+        }
+    } else null
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
         val isWide = maxWidth >= 820.dp
         if (isWide) {
             Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                SectionHeader("Insights & Streaks", "Real screen-time reports, focus trends & subject distribution")
+                SectionHeader("Insights & Streaks", "Owner-only screen-time reports & midnight-accurate focus streaks", trailing = headerTrailing)
                 statsRow()
                 Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     Column(
@@ -334,7 +403,7 @@ fun InsightsScreen(state: AppDataState) {
                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                SectionHeader("Insights & Streaks", "Real screen-time reports & focus trends")
+                SectionHeader("Insights & Streaks", "Owner-only stats & midnight-accurate streaks", trailing = headerTrailing)
                 statsRow()
                 weeklyChartCard()
                 streakHeatmapCard()

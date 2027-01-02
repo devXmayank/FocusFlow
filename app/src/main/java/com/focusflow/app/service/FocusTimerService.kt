@@ -102,7 +102,9 @@ class FocusTimerService : Service() {
             ACTION_STOP -> {
                 val st = FocusRepository.state.value
                 if (FocusRepository.isStrictLocked(st)) return START_STICKY
-                finishAndLogIfNeeded(st.activeTimer)
+                if (st.activeTimer.isRunning) {
+                    finishAndLogIfNeeded(st.activeTimer)
+                }
                 shutdown()
             }
         }

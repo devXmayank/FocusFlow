@@ -1,5 +1,6 @@
 package com.focusflow.app.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -33,7 +35,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +54,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,12 +76,15 @@ import com.focusflow.app.data.TimerMode
 import com.focusflow.app.service.FocusAudioEngine
 import com.focusflow.app.service.FocusTimerService
 import com.focusflow.app.ui.components.CircularProgressTimer
+import com.focusflow.app.ui.components.CypherMascot
+import com.focusflow.app.ui.components.DarkModeToggleButton
 import com.focusflow.app.ui.components.GlassCard
-import com.focusflow.app.ui.components.NoriMascot
 import com.focusflow.app.ui.components.StatusPill
 import com.focusflow.app.ui.theme.LocalFocusPalette
+import com.focusflow.app.util.FocusStrings
 import com.focusflow.app.util.PermissionHelper
 import com.focusflow.app.util.UsageStatsHelper
+import com.focusflow.app.util.stringsFor
 import java.util.UUID
 
 @Composable
@@ -92,6 +97,7 @@ fun FocusScreen(
 ) {
     val context = LocalContext.current
     val palette = LocalFocusPalette.current
+    val s = stringsFor(state.language)
     val timer = state.activeTimer
     val strictLocked = FocusRepository.isStrictLocked(state)
     val todayMin = FocusRepository.focusMinutesForDate(state.sessions, FocusRepository.todayKey())
@@ -101,6 +107,13 @@ fun FocusScreen(
 
     var selectedDurationMin by remember { mutableIntStateOf((timer.plannedDurationSeconds / 60).coerceIn(5, 180)) }
     var showAddTagDialog by remember { mutableStateOf(false) }
+
+    // Keep slider synced when session ends or timer mode resets
+    LaunchedEffect(timer.isRunning, timer.mode) {
+        if (!timer.isRunning && timer.mode == TimerMode.FOCUS && timer.plannedDurationSeconds >= 300) {
+            selectedDurationMin = (timer.plannedDurationSeconds / 60).coerceIn(5, 180)
+        }
+    }
 
     val startAction = {
         val chosenMode = timer.mode
@@ -115,6 +128,8 @@ fun FocusScreen(
                 activeTimer = st.activeTimer.copy(
                     isRunning = true,
                     isPaused = false,
+                    mode = chosenMode,
+                    strictMode = if (chosenMode == TimerMode.STOPWATCH) false else st.activeTimer.strictMode,
                     phase = PomodoroPhase.FOCUS,
                     currentRound = 1,
                     totalRounds = st.pomodoro.roundsBeforeLongBreak,
@@ -129,12 +144,47 @@ fun FocusScreen(
         FocusTimerService.start(context)
     }
 
+    // Immediately record elapsed minutes (with cross-midnight split!) and unlock apps right away
+    val stopAction = {
+        if (!strictLocked) {
+            val t = FocusRepository.state.value.activeTimer
+            val focusedMinutes = if (t.mode == TimerMode.STOPWATCH || t.phase == PomodoroPhase.FOCUS) {
+                t.elapsedSeconds / 60
+            } else 0
+            if (focusedMinutes >= 1) {
+                FocusRepository.recordCompletedSession(
+                    tagId = t.tagId,
+                    tagName = t.tagName,
+                    mode = t.mode,
+                    startedAtMillis = t.sessionStartedAtMillis,
+                    durationMinutes = focusedMinutes,
+                    completedStrict = false
+                )
+            }
+            FocusRepository.update {
+                it.copy(
+                    activeTimer = it.activeTimer.copy(
+                        isRunning = false,
+                        isPaused = false,
+                        phase = PomodoroPhase.FOCUS,
+                        remainingSeconds = it.activeTimer.plannedDurationSeconds,
+                        elapsedSeconds = 0,
+                        endsAtMillis = 0L
+                    )
+                )
+            }
+            FocusAudioEngine.stop()
+            runCatching { FocusTimerService.stop(context) }
+            Toast.makeText(context, s.sessionEndedUnlocked, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     if (zenMode) {
         ZenFocusOverlay(
             state = state,
-            onExitZen = onToggleZenMode,
+            strictLocked = strictLocked,
             onStart = startAction,
-            strictLocked = strictLocked
+            onExitZen = onToggleZenMode
         )
         return
     }
@@ -151,7 +201,6 @@ fun FocusScreen(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // Left Pane: Hero Timer & Session Controls
                 Column(
                     modifier = Modifier
                         .weight(1.15f)
@@ -160,6 +209,7 @@ fun FocusScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     TopSummaryBar(
+                        s = s,
                         userName = state.userName,
                         todayMin = todayMin,
                         goalMin = state.dailyGoalMinutes,
@@ -168,10 +218,11 @@ fun FocusScreen(
                         activeScheduleTitle = activeSchedule?.title,
                         onZenClick = onToggleZenMode
                     )
-                    if (!accessibilityOk && !state.onboardingDismissed) {
+                    if (!accessibilityOk) {
                         PermissionBanner(onSetupClick = onOpenPermissions)
                     }
                     TimerHeroCard(
+                        s = s,
                         state = state,
                         selectedDurationMin = selectedDurationMin,
                         onDurationChange = { selectedDurationMin = it },
@@ -179,12 +230,11 @@ fun FocusScreen(
                         onStart = startAction,
                         onPause = { FocusTimerService.pause(context) },
                         onResume = { FocusTimerService.resume(context) },
-                        onStop = { FocusTimerService.stop(context) },
+                        onStop = stopAction,
                         onAddTag = { showAddTagDialog = true }
                     )
                 }
 
-                // Right Pane: Session Shield + Sound Mixer + Nori Companion
                 Column(
                     modifier = Modifier
                         .weight(0.85f)
@@ -192,7 +242,8 @@ fun FocusScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    CompanionCard(
+                    CypherCompanionCard(
+                        s = s,
                         streak = streak,
                         todayMin = todayMin,
                         goalMin = state.dailyGoalMinutes,
@@ -201,15 +252,15 @@ fun FocusScreen(
                         blockedCount = state.blockedCountToday
                     )
                     ShieldControlsCard(
+                        s = s,
                         state = state,
                         strictLocked = strictLocked,
                         onOpenYouTubeStudy = onOpenYouTubeStudy
                     )
-                    FocusAudioQuickCard(state = state)
+                    FocusAudioQuickCard(s = s, state = state)
                 }
             }
         } else {
-            // Single column for portrait tablet / phones
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -217,6 +268,7 @@ fun FocusScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 TopSummaryBar(
+                    s = s,
                     userName = state.userName,
                     todayMin = todayMin,
                     goalMin = state.dailyGoalMinutes,
@@ -225,10 +277,11 @@ fun FocusScreen(
                     activeScheduleTitle = activeSchedule?.title,
                     onZenClick = onToggleZenMode
                 )
-                if (!accessibilityOk && !state.onboardingDismissed) {
+                if (!accessibilityOk) {
                     PermissionBanner(onSetupClick = onOpenPermissions)
                 }
                 TimerHeroCard(
+                    s = s,
                     state = state,
                     selectedDurationMin = selectedDurationMin,
                     onDurationChange = { selectedDurationMin = it },
@@ -236,16 +289,18 @@ fun FocusScreen(
                     onStart = startAction,
                     onPause = { FocusTimerService.pause(context) },
                     onResume = { FocusTimerService.resume(context) },
-                    onStop = { FocusTimerService.stop(context) },
+                    onStop = stopAction,
                     onAddTag = { showAddTagDialog = true }
                 )
                 ShieldControlsCard(
+                    s = s,
                     state = state,
                     strictLocked = strictLocked,
                     onOpenYouTubeStudy = onOpenYouTubeStudy
                 )
-                FocusAudioQuickCard(state = state)
-                CompanionCard(
+                FocusAudioQuickCard(s = s, state = state)
+                CypherCompanionCard(
+                    s = s,
                     streak = streak,
                     todayMin = todayMin,
                     goalMin = state.dailyGoalMinutes,
@@ -277,6 +332,7 @@ fun FocusScreen(
 
 @Composable
 private fun TopSummaryBar(
+    s: FocusStrings,
     userName: String,
     todayMin: Int,
     goalMin: Int,
@@ -293,12 +349,12 @@ private fun TopSummaryBar(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Focus Session",
+                text = s.focusTitle,
                 style = MaterialTheme.typography.headlineLarge,
                 color = palette.textPrimary
             )
             Text(
-                text = "Hey $userName · ${UsageStatsHelper.formatDuration(todayMin)} / ${UsageStatsHelper.formatDuration(goalMin)} today · $blockedToday blocked",
+                text = "$userName · ${UsageStatsHelper.formatDuration(todayMin)} / ${UsageStatsHelper.formatDuration(goalMin)} · $blockedToday blocked",
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textSecondary
             )
@@ -318,12 +374,7 @@ private fun TopSummaryBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = palette.warning,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = palette.warning, modifier = Modifier.size(18.dp))
                     Text(
                         text = "$streak d",
                         style = MaterialTheme.typography.labelMedium,
@@ -332,8 +383,9 @@ private fun TopSummaryBar(
                     )
                 }
             }
+            DarkModeToggleButton(onToggle = { FocusRepository.toggleDarkLightMode() })
             IconButton(onClick = onZenClick) {
-                Icon(Icons.Rounded.Fullscreen, contentDescription = "Fullscreen Zen Mode", tint = palette.textPrimary)
+                Icon(Icons.Rounded.Fullscreen, contentDescription = "Zen Mode", tint = palette.textPrimary)
             }
         }
     }
@@ -342,39 +394,27 @@ private fun TopSummaryBar(
 @Composable
 private fun PermissionBanner(onSetupClick: () -> Unit) {
     val palette = LocalFocusPalette.current
-    GlassCard(
-        borderColor = palette.warning.copy(alpha = 0.5f),
-        contentPadding = 14.dp
-    ) {
+    GlassCard(borderColor = palette.warning.copy(alpha = 0.5f), contentPadding = 14.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = palette.warning)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "Enable Tablet Blocking Permissions",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.textPrimary
-                )
-                Text(
-                    "Turn on Accessibility & Usage Access so FocusFlow blocks apps, Shorts, Reels & sites automatically.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary
-                )
+                Text("Enable Blocking Shield", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                Text("Turn on Accessibility so Cypher blocks apps, Shorts, Reels & floating popups.", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
             }
             Spacer(Modifier.width(10.dp))
             Button(
                 onClick = onSetupClick,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = palette.warning, contentColor = Color(0xFF1A1200))
-            ) {
-                Text("Setup", fontWeight = FontWeight.Bold)
-            }
+            ) { Text("Setup", fontWeight = FontWeight.Bold) }
         }
     }
 }
 
 @Composable
 private fun TimerHeroCard(
+    s: FocusStrings,
     state: AppDataState,
     selectedDurationMin: Int,
     onDurationChange: (Int) -> Unit,
@@ -415,15 +455,11 @@ private fun TimerHeroCard(
     }
 
     GlassCard(contentPadding = 22.dp) {
-        // Mode tabs (Focus, Pomodoro, Stopwatch)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
-                TimerMode.FOCUS to "Focus Timer",
-                TimerMode.POMODORO to "Pomodoro",
-                TimerMode.STOPWATCH to "Stopwatch"
+                TimerMode.FOCUS to s.tabFocusTimer,
+                TimerMode.POMODORO to s.tabPomodoro,
+                TimerMode.STOPWATCH to s.tabStopwatch
             ).forEach { (mode, label) ->
                 val selected = timer.mode == mode
                 Surface(
@@ -440,6 +476,7 @@ private fun TimerHeroCard(
                                 st.copy(
                                     activeTimer = st.activeTimer.copy(
                                         mode = mode,
+                                        strictMode = if (mode == TimerMode.STOPWATCH) false else st.activeTimer.strictMode,
                                         plannedDurationSeconds = newPlanned,
                                         remainingSeconds = newPlanned
                                     )
@@ -447,13 +484,10 @@ private fun TimerHeroCard(
                             }
                         },
                     shape = RoundedCornerShape(14.dp),
-                    color = if (selected) palette.accent.copy(alpha = 0.2f) else palette.surfaceElevated.copy(alpha = 0.6f),
+                    color = if (selected) palette.accent.copy(alpha = 0.2f) else palette.surfaceElevated.copy(alpha = 0.65f),
                     border = BorderStroke(1.dp, if (selected) palette.accent else palette.surfaceBorder)
                 ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelMedium,
@@ -472,27 +506,24 @@ private fun TimerHeroCard(
                 progress = progress,
                 timeText = displayTime,
                 subtitle = if (timer.isRunning) {
-                    if (timer.isPaused) "Paused · ${timer.tagName}" else "Studying ${timer.tagName}"
+                    if (timer.isPaused) "Paused · ${timer.tagName}" else timer.tagName
                 } else {
                     when (timer.mode) {
-                        TimerMode.POMODORO -> "${state.pomodoro.focusMinutes}m focus · ${state.pomodoro.shortBreakMinutes}m break × ${state.pomodoro.roundsBeforeLongBreak}"
-                        TimerMode.STOPWATCH -> "Count up for open-ended study"
-                        TimerMode.FOCUS -> "Ready · ${timer.tagName}"
+                        TimerMode.POMODORO -> "${state.pomodoro.focusMinutes}m · ${state.pomodoro.shortBreakMinutes}m break × ${state.pomodoro.roundsBeforeLongBreak}"
+                        TimerMode.STOPWATCH -> "Open-ended focus"
+                        TimerMode.FOCUS -> timer.tagName
                     }
                 },
                 badge = phaseBadge,
-                diameter = 278.dp,
+                diameter = 266.dp,
                 accentColor = if (timer.phase != PomodoroPhase.FOCUS) palette.accentSecondary else palette.accent
             )
         }
 
-        // Duration presets when Focus mode idle
         if (!timer.isRunning && timer.mode == TimerMode.FOCUS) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(15, 25, 45, 60, 90, 120).forEach { min ->
@@ -501,12 +532,7 @@ private fun TimerHeroCard(
                         onClick = {
                             onDurationChange(min)
                             FocusRepository.update { st ->
-                                st.copy(
-                                    activeTimer = st.activeTimer.copy(
-                                        plannedDurationSeconds = min * 60,
-                                        remainingSeconds = min * 60
-                                    )
-                                )
+                                st.copy(activeTimer = st.activeTimer.copy(plannedDurationSeconds = min * 60, remainingSeconds = min * 60))
                             }
                         },
                         label = { Text("${min}m") },
@@ -519,24 +545,17 @@ private fun TimerHeroCard(
             }
             Slider(
                 value = selectedDurationMin.toFloat(),
-                onValueChange = {
-                    val v = it.toInt()
-                    onDurationChange(v)
-                },
+                onValueChange = { onDurationChange(it.toInt()) },
                 valueRange = 5f..180f,
                 colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent)
             )
         }
 
-        Spacer(Modifier.height(12.dp))
-
-        // Subject tags
-        Text("Subject Tag", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+        Spacer(Modifier.height(10.dp))
+        Text(s.subjectTag, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
         Spacer(Modifier.height(6.dp))
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -546,20 +565,11 @@ private fun TimerHeroCard(
                     selected = selected,
                     onClick = {
                         if (!timer.isRunning) {
-                            FocusRepository.update {
-                                it.copy(activeTimer = it.activeTimer.copy(tagId = tag.id, tagName = tag.name))
-                            }
+                            FocusRepository.update { it.copy(activeTimer = it.activeTimer.copy(tagId = tag.id, tagName = tag.name)) }
                         }
                     },
                     label = { Text(tag.name) },
-                    leadingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Color(tag.colorHex))
-                        )
-                    },
+                    leadingIcon = { Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Color(tag.colorHex))) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = Color(tag.colorHex).copy(alpha = 0.22f),
                         selectedLabelColor = palette.textPrimary
@@ -567,19 +577,16 @@ private fun TimerHeroCard(
                 )
             }
             IconButton(onClick = onAddTag) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add Subject Tag", tint = palette.accent)
+                Icon(Icons.Rounded.Add, contentDescription = "Add Tag", tint = palette.accent)
             }
         }
 
         Spacer(Modifier.height(16.dp))
 
-        // Main Action Buttons
         if (!timer.isRunning) {
             Button(
                 onClick = onStart,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
+                modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.accent,
@@ -589,7 +596,7 @@ private fun TimerHeroCard(
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (timer.strictMode) "Start Strict Focus Session" else "Start Focus Session",
+                    if (timer.strictMode) s.startStrictFocus else s.startFocus,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -608,24 +615,14 @@ private fun TimerHeroCard(
                 ) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = palette.accentSecondary, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        "Strict Mode locked — early exit disabled until timer ends",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.accentSecondary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text(s.strictLockedBanner, style = MaterialTheme.typography.bodyMedium, color = palette.accentSecondary, fontWeight = FontWeight.SemiBold)
                 }
             }
         } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = if (timer.isPaused) onResume else onPause,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
+                    modifier = Modifier.weight(1f).height(52.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.accent,
@@ -634,19 +631,17 @@ private fun TimerHeroCard(
                 ) {
                     Icon(if (timer.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text(if (timer.isPaused) "Resume" else "Pause", fontWeight = FontWeight.Bold)
+                    Text(if (timer.isPaused) s.resume else s.pause, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = onStop,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
+                    modifier = Modifier.weight(1f).height(52.dp),
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, palette.danger.copy(alpha = 0.6f))
                 ) {
                     Icon(Icons.Rounded.Stop, contentDescription = null, tint = palette.danger)
                     Spacer(Modifier.width(6.dp))
-                    Text("End Session", color = palette.danger, fontWeight = FontWeight.Bold)
+                    Text(s.endSession, color = palette.danger, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -655,6 +650,7 @@ private fun TimerHeroCard(
 
 @Composable
 private fun ShieldControlsCard(
+    s: FocusStrings,
     state: AppDataState,
     strictLocked: Boolean,
     onOpenYouTubeStudy: () -> Unit
@@ -666,74 +662,53 @@ private fun ShieldControlsCard(
     GlassCard(contentPadding = 18.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Rounded.Shield, contentDescription = null, tint = palette.accent)
-            Text("Session Shield", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+            Text(s.sessionShield, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
         }
         Spacer(Modifier.height(10.dp))
 
+        val isStopwatch = timer.mode == TimerMode.STOPWATCH
         ToggleSettingLine(
-            title = "Strict Mode (No Early Exit)",
-            subtitle = "Locks timer, limits & prevents quitting until done",
-            checked = timer.strictMode,
-            enabled = !strictLocked,
+            title = s.strictModeTitle,
+            subtitle = if (isStopwatch) "Disabled for Stopwatch (prevents permanent lock)" else s.strictModeSub,
+            checked = if (isStopwatch) false else timer.strictMode,
+            enabled = !strictLocked && !isStopwatch,
             onCheckedChange = { v ->
                 FocusRepository.update { it.copy(activeTimer = it.activeTimer.copy(strictMode = v)) }
             }
         )
-        ToggleSettingLine(
-            title = "YouTube Study Mode",
-            subtitle = "Allow only study channels & block Shorts/home feed",
-            checked = timer.youtubeStudyMode || state.youtubeStudyModeAlwaysOn,
-            enabled = !strictLocked,
-            onCheckedChange = { v ->
-                FocusRepository.update { it.copy(activeTimer = it.activeTimer.copy(youtubeStudyMode = v)) }
-            }
-        )
-        ToggleSettingLine(
-            title = "Website Blocking",
-            subtitle = "Enforce ${state.websiteSettings.mode.name.lowercase()} & adult content filter",
-            checked = timer.websiteBlockingActive,
-            enabled = !strictLocked,
-            onCheckedChange = { v ->
-                FocusRepository.update { it.copy(activeTimer = it.activeTimer.copy(websiteBlockingActive = v)) }
-            }
-        )
-        Spacer(Modifier.height(8.dp))
+        ToggleSettingLine(s.ytStudyTitle, s.ytStudySub, timer.youtubeStudyMode || state.youtubeStudyModeAlwaysOn, !strictLocked) { v ->
+            FocusRepository.update { it.copy(activeTimer = it.activeTimer.copy(youtubeStudyMode = v)) }
+        }
+        ToggleSettingLine(s.webBlockTitle, s.webBlockSub, timer.websiteBlockingActive, !strictLocked) { v ->
+            FocusRepository.update { it.copy(activeTimer = it.activeTimer.copy(websiteBlockingActive = v)) }
+        }
+        Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "$blockedAppsCount app${if (blockedAppsCount == 1) "" else "s"} queued to block",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textSecondary
-            )
+            Text("$blockedAppsCount apps queued to block", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
             TextButton(onClick = onOpenYouTubeStudy) {
-                Text("Open Study Player →", color = palette.accentSecondary)
+                Text(s.openStudyPlayer, color = palette.accentSecondary)
             }
         }
     }
 }
 
 @Composable
-private fun FocusAudioQuickCard(state: AppDataState) {
+private fun FocusAudioQuickCard(s: FocusStrings, state: AppDataState) {
     val palette = LocalFocusPalette.current
     GlassCard(contentPadding = 18.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = palette.accentSecondary)
-            Text("Focus Sounds (Offline DSP)", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+            Text(s.focusSoundsTitle, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
         }
         Spacer(Modifier.height(4.dp))
-        Text(
-            "100% unlocked & synthesized locally — no ads or streaming",
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.textSecondary
-        )
+        Text(s.focusSoundsSub, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
         Spacer(Modifier.height(10.dp))
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             SoundTrackId.entries.forEach { track ->
@@ -742,11 +717,8 @@ private fun FocusAudioQuickCard(state: AppDataState) {
                     selected = selected,
                     onClick = {
                         FocusRepository.update { it.copy(soundTrackId = track) }
-                        if (track == SoundTrackId.NONE) {
-                            FocusAudioEngine.stop()
-                        } else {
-                            FocusAudioEngine.play(track, state.soundVolume)
-                        }
+                        if (track == SoundTrackId.NONE) FocusAudioEngine.stop()
+                        else FocusAudioEngine.play(track, state.soundVolume)
                     },
                     label = { Text(track.displayName) },
                     leadingIcon = if (selected) {
@@ -761,7 +733,7 @@ private fun FocusAudioQuickCard(state: AppDataState) {
         }
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+            Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Slider(
                 value = state.soundVolume,
@@ -772,17 +744,14 @@ private fun FocusAudioQuickCard(state: AppDataState) {
                 modifier = Modifier.weight(1f),
                 colors = SliderDefaults.colors(thumbColor = palette.accentSecondary, activeTrackColor = palette.accentSecondary)
             )
-            Text(
-                "${(state.soundVolume * 100).toInt()}%",
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.textSecondary
-            )
+            Text("${(state.soundVolume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
         }
     }
 }
 
 @Composable
-private fun CompanionCard(
+private fun CypherCompanionCard(
+    s: FocusStrings,
     streak: Int,
     todayMin: Int,
     goalMin: Int,
@@ -792,19 +761,19 @@ private fun CompanionCard(
 ) {
     val palette = LocalFocusPalette.current
     val message = when {
-        isRunning && strictMode -> "Nori is guarding your tablet! No loopholes, pure focus."
-        isRunning -> "Deep work in progress. Keep your eyes off the notifications."
-        blockedCount > 0 -> "Nice! We already stopped $blockedCount distraction${if (blockedCount == 1) "" else "s"} today."
-        todayMin >= goalMin -> "Daily goal crushed! You're on a $streak-day streak."
-        streak > 0 -> "Focus just a bit today to keep your $streak-day streak burning!"
-        else -> "Pick a subject, toggle Strict Mode, and let's start your streak!"
+        isRunning && strictMode -> s.cypherStrictMsg
+        isRunning -> s.cypherRunningMsg
+        blockedCount > 0 -> s.cypherBlockedMsg(blockedCount)
+        todayMin >= goalMin -> s.cypherGoalDoneMsg(streak)
+        streak > 0 -> s.cypherStreakMsg(streak)
+        else -> s.cypherIdleMsg
     }
     GlassCard(contentPadding = 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            NoriMascot(size = 60.dp, moodStrict = isRunning && strictMode)
+            CypherMascot(size = 62.dp, moodStrict = isRunning && strictMode, animate = isRunning)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Nori · Study Companion", style = MaterialTheme.typography.titleMedium, color = palette.accent)
+                Text(s.cypherName, style = MaterialTheme.typography.titleMedium, color = palette.accent)
                 Spacer(Modifier.height(2.dp))
                 Text(message, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
             }
@@ -822,9 +791,7 @@ private fun ToggleSettingLine(
 ) {
     val palette = LocalFocusPalette.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -863,10 +830,7 @@ private fun ZenFocusOverlay(
     }
 
     Box(modifier = Modifier.fillMaxSize().padding(28.dp)) {
-        IconButton(
-            onClick = onExitZen,
-            modifier = Modifier.align(Alignment.TopEnd)
-        ) {
+        IconButton(onClick = onExitZen, modifier = Modifier.align(Alignment.TopEnd)) {
             Icon(Icons.Rounded.FullscreenExit, contentDescription = "Exit Zen Mode", tint = palette.textPrimary)
         }
         Column(
@@ -874,7 +838,7 @@ private fun ZenFocusOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            NoriMascot(size = 70.dp, moodStrict = timer.strictMode)
+            CypherMascot(size = 76.dp, moodStrict = timer.strictMode, animate = true)
             CircularProgressTimer(
                 progress = progress,
                 timeText = displayTime,
@@ -893,20 +857,13 @@ private fun ZenFocusOverlay(
                     Text("Begin Session", fontWeight = FontWeight.Bold)
                 }
             }
-            Text(
-                text = "Sound: ${state.soundTrackId.displayName}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textSecondary
-            )
+            Text("Sound: ${state.soundTrackId.displayName}", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
         }
     }
 }
 
 @Composable
-private fun AddSubjectTagDialog(
-    onDismiss: () -> Unit,
-    onAdd: (String, Long) -> Unit
-) {
+private fun AddSubjectTagDialog(onDismiss: () -> Unit, onAdd: (String, Long) -> Unit) {
     val palette = LocalFocusPalette.current
     var name by remember { mutableStateOf("") }
     val colors = listOf(0xFF38BDF8, 0xFF34D399, 0xFFA78BFA, 0xFFFBBF24, 0xFFFB7185, 0xFF2DD4BF)
@@ -917,12 +874,7 @@ private fun AddSubjectTagDialog(
         title = { Text("New Subject Tag") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Subject or goal name") },
-                    singleLine = true
-                )
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Subject or goal name") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     colors.forEach { c ->
                         Box(
@@ -933,24 +885,17 @@ private fun AddSubjectTagDialog(
                                 .clickable { selectedColor = c },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (selectedColor == c) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                            }
+                            if (selectedColor == c) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { if (name.isNotBlank()) onAdd(name.trim(), selectedColor) },
-                enabled = name.isNotBlank()
-            ) {
+            TextButton(onClick = { if (name.isNotBlank()) onAdd(name.trim(), selectedColor) }, enabled = name.isNotBlank()) {
                 Text("Add", color = palette.accent, fontWeight = FontWeight.Bold)
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
